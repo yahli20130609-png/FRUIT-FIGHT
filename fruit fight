@@ -1,0 +1,687 @@
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+// Game states
+const GAME_STATE = {
+    SELECTING: 'selecting',
+    PLAYING: 'playing',
+    GAME_OVER: 'gameOver'
+};
+
+let gameState = GAME_STATE.SELECTING;
+let gameTime = 60;
+let gameStartTime = 0;
+
+// Set canvas size to fullscreen
+function resizeCanvas() {
+    canvas.width = window.innerWidth - 40;
+    canvas.height = window.innerHeight - 200;
+    
+    // Update player positions if game is playing
+    if (gameState === GAME_STATE.PLAYING) {
+        player1.x = Math.min(player1.x, canvas.width - player1.width);
+        player2.x = Math.min(player2.x, canvas.width - player2.width);
+        player1.y = Math.min(player1.y, canvas.height - 50);
+        player2.y = Math.min(player2.y, canvas.height - 50);
+    }
+}
+
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// Fruit data
+const FRUITS = {
+    strawberry: {
+        emoji: '🍓',
+        maxHp: 100,
+        speed: 5,
+        attackDamage: 15,
+        color: '#FF0000'
+    },
+    banana: {
+        emoji: '🍌',
+        maxHp: 90,
+        speed: 6,
+        attackDamage: 12,
+        color: '#FFD700'
+    },
+    apple: {
+        emoji: '🍎',
+        maxHp: 110,
+        speed: 5,
+        attackDamage: 16,
+        color: '#32CD32'
+    },
+    watermelon: {
+        emoji: '🍉',
+        maxHp: 120,
+        speed: 4,
+        attackDamage: 18,
+        color: '#228B22'
+    }
+};
+
+// Players
+let player1 = {
+    x: canvas.width * 0.15,
+    y: canvas.height - 100,
+    width: 50,
+    height: 50,
+    velocityY: 0,
+    fruit: null,
+    maxHp: 100,
+    hp: 100,
+    speed: 5,
+    attackDamage: 15,
+    isJumping: false,
+    attackCooldown: 0,
+    attackRange: 60,
+    gravity: 0.6,
+    isAttacking: 0,
+    hasBullet: false,
+    has2xDamage: false,
+    damageMultiplier: 1,
+    powerUpDuration: 0
+};
+
+let player2 = {
+    x: canvas.width * 0.85 - 50,
+    y: canvas.height - 100,
+    width: 50,
+    height: 50,
+    velocityY: 0,
+    fruit: null,
+    maxHp: 100,
+    hp: 100,
+    speed: 5,
+    attackDamage: 15,
+    isJumping: false,
+    attackCooldown: 0,
+    attackRange: 60,
+    gravity: 0.6,
+    isAttacking: 0,
+    hasBullet: false,
+    has2xDamage: false,
+    damageMultiplier: 1,
+    powerUpDuration: 0
+};
+
+// Game objects
+let platforms = [];
+let powerUps = [];
+let projectiles = [];
+
+// Input handling
+const keys = {};
+
+window.addEventListener('keydown', (e) => {
+    const key = e.key.toLowerCase();
+    keys[key] = true;
+    
+    if (gameState === GAME_STATE.PLAYING) {
+        // Player 1 attack
+        if (key === 'e') {
+            e.preventDefault();
+            // If player has bullet power-up, shoot; otherwise melee
+            if (player1.hasBullet) {
+                shootBullet(player1, player2);
+                player1.hasBullet = false; // consume
+                player1.attackCooldown = 30;
+            } else {
+                attackPlayer(player1, player2);
+            }
+        }
+        
+        // Player 2 attack
+        if (key === '/') {
+            e.preventDefault();
+            if (player2.hasBullet) {
+                shootBullet(player2, player1);
+                player2.hasBullet = false;
+                player2.attackCooldown = 30;
+            } else {
+                attackPlayer(player2, player1);
+            }
+        }
+    }
+});
+
+window.addEventListener('keyup', (e) => {
+    const key = e.key.toLowerCase();
+    keys[key] = false;
+});
+
+// Prevent default key behaviors
+window.addEventListener('keydown', (e) => {
+    if (['a', 'd', 'w', 's', 'e', '/', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(e.key.toLowerCase()) && gameState === GAME_STATE.PLAYING) {
+        e.preventDefault();
+    }
+});
+
+// Location selection
+let locationSelected = null;
+
+document.querySelectorAll('.location-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        if (locationSelected) {
+            locationSelected.classList.remove('selected');
+        }
+        locationSelected = btn;
+        btn.classList.add('selected');
+        
+        // Show fruit selection after location is chosen
+        setTimeout(() => {
+            document.getElementById('locationScreen').style.display = 'none';
+            document.getElementById('selectionScreen').style.display = 'flex';
+        }, 300);
+    });
+});
+
+// Fruit selection
+let p1Selected = null;
+let p2Selected = null;
+
+document.querySelectorAll('.fruit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const player = btn.dataset.player;
+        const fruit = btn.dataset.fruit;
+        const hp = parseInt(btn.dataset.hp);
+        
+        if (player === '1') {
+            if (p1Selected) {
+                p1Selected.classList.remove('selected');
+            }
+            p1Selected = btn;
+            player1.fruit = fruit;
+            player1.maxHp = hp;
+            player1.hp = hp;
+            player1.speed = FRUITS[fruit].speed;
+            player1.attackDamage = FRUITS[fruit].attackDamage;
+        } else {
+            if (p2Selected) {
+                p2Selected.classList.remove('selected');
+            }
+            p2Selected = btn;
+            player2.fruit = fruit;
+            player2.maxHp = hp;
+            player2.hp = hp;
+            player2.speed = FRUITS[fruit].speed;
+            player2.attackDamage = FRUITS[fruit].attackDamage;
+        }
+        
+        btn.classList.add('selected');
+        checkBothSelected();
+    });
+});
+
+function checkBothSelected() {
+    if (p1Selected && p2Selected) {
+        const startBtn = document.getElementById('startBtn');
+        startBtn.style.display = 'block';
+    }
+}
+
+document.getElementById('startBtn').addEventListener('click', startGame);
+
+function startGame() {
+    gameState = GAME_STATE.PLAYING;
+    gameStartTime = Date.now();
+    document.getElementById('selectionScreen').style.display = 'none';
+    powerUps = [];
+    
+    // Reset player power-up states
+    player1.hasBullet = false;
+    player1.has2xDamage = false;
+    player1.damageMultiplier = 1;
+    player1.powerUpDuration = 0;
+    
+    player2.hasBullet = false;
+    player2.has2xDamage = false;
+    player2.damageMultiplier = 1;
+    player2.powerUpDuration = 0;
+    
+    const music = document.getElementById('backgroundMusic');
+    if (music) {
+        music.volume = 0.35;
+        music.play().catch(() => {});
+    }
+    
+    createInitialPlatforms();
+    gameLoop();
+}
+
+// Create initial platforms
+function createInitialPlatforms() {
+    platforms = [
+        { x: 0, y: canvas.height - 40, width: canvas.width, height: 40 },
+        { x: canvas.width * 0.15, y: canvas.height * 0.67, width: canvas.width * 0.13, height: 20 },
+        { x: canvas.width * 0.72, y: canvas.height * 0.67, width: canvas.width * 0.13, height: 20 },
+        { x: canvas.width * 0.39, y: canvas.height * 0.5, width: canvas.width * 0.22, height: 20 },
+        { x: canvas.width * 0.28, y: canvas.height * 0.8, width: canvas.width * 0.17, height: 20 },
+        { x: canvas.width * 0.56, y: canvas.height * 0.8, width: canvas.width * 0.17, height: 20 }
+    ];
+}
+
+// Update player movement
+function updatePlayer(player, moveLeft, moveRight, moveUp, moveDown) {
+    // Gravity
+    player.velocityY += player.gravity;
+    player.y += player.velocityY;
+
+    // Movement
+    if (moveLeft) player.x -= player.speed;
+    if (moveRight) player.x += player.speed;
+
+    // Jump
+    if (moveUp && !player.isJumping) {
+        player.velocityY = -15;
+        player.isJumping = true;
+    }
+
+    // Platform collision
+    platforms.forEach(platform => {
+        if (player.velocityY >= 0 &&
+            player.y + player.height <= platform.y + 10 &&
+            player.y + player.height + player.velocityY >= platform.y &&
+            player.x + player.width > platform.x &&
+            player.x < platform.x + platform.width) {
+            player.y = platform.y - player.height;
+            player.velocityY = 0;
+            player.isJumping = false;
+        }
+    });
+
+    // Boundary collision
+    if (player.x < 0) player.x = 0;
+    if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+
+    // Off-screen death
+    if (player.y > canvas.height) {
+        player.hp = 0;
+    }
+
+    // Attack cooldown
+    if (player.attackCooldown > 0) {
+        player.attackCooldown--;
+    }
+    if (player.isAttacking > 0) {
+        player.isAttacking--;
+    }
+    
+    // Power-up duration management
+    if (player.powerUpDuration > 0) {
+        player.powerUpDuration--;
+    } else if (player.powerUpDuration === 0 && player.damageMultiplier !== 1) {
+        player.damageMultiplier = 1;
+        player.has2xDamage = false;
+    }
+}
+
+// Draw player
+function drawPlayer(player) {
+    const emoji = FRUITS[player.fruit].emoji;
+    
+    ctx.font = 'bold 40px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    
+    // Draw glow effect if attacking
+    if (player.isAttacking) {
+        ctx.fillStyle = 'rgba(255, 215, 0, 0.4)';
+        ctx.beginPath();
+        ctx.arc(player.x + player.width / 2, player.y + player.height / 2, 40, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    
+    // Draw fruit
+    ctx.fillText(emoji, player.x + player.width / 2, player.y + player.height / 2);
+    
+    // Draw HP bar above player
+    const barWidth = 50;
+    const barHeight = 8;
+    const barX = player.x + (player.width - barWidth) / 2;
+    const barY = player.y - 20;
+    
+    ctx.fillStyle = '#cccccc';
+    ctx.fillRect(barX, barY, barWidth, barHeight);
+    
+    const hpPercent = player.hp / player.maxHp;
+    ctx.fillStyle = hpPercent > 0.3 ? '#00AA00' : '#FF4444';
+    ctx.fillRect(barX, barY, barWidth * hpPercent, barHeight);
+    
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(barX, barY, barWidth, barHeight);
+    
+    // Draw sword if attacking
+    if (player.isAttacking) {
+        drawSword(player);
+    }
+}
+
+// Draw sword
+function drawSword(player) {
+    const swordX = player.x + player.width / 2;
+    const swordY = player.y + player.height / 2;
+    const direction = player.x < canvas.width / 2 ? 1 : -1;
+    
+    ctx.strokeStyle = '#888888';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(swordX, swordY);
+    ctx.lineTo(swordX + direction * 40, swordY - 20);
+    ctx.stroke();
+    
+    // Sword tip
+    ctx.fillStyle = '#FFD700';
+    ctx.beginPath();
+    ctx.arc(swordX + direction * 40, swordY - 20, 3, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+// Attack function
+function attackPlayer(attacker, defender) {
+    if (attacker.attackCooldown > 0) return;
+    
+    const dx = defender.x - attacker.x;
+    const dy = defender.y - attacker.y;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    
+    if (distance < attacker.attackRange) {
+        const damage = attacker.attackDamage * attacker.damageMultiplier;
+        defender.hp -= damage;
+        defender.hp = Math.max(0, defender.hp);
+    }
+    
+    attacker.attackCooldown = 30;
+    attacker.isAttacking = 20;
+}
+
+// Shoot a bullet projectile from attacker toward defender
+function shootBullet(attacker, defender) {
+    // Compute direction
+    const startX = attacker.x + attacker.width / 2;
+    const startY = attacker.y + attacker.height / 2;
+    const dx = (defender.x + defender.width / 2) - startX;
+    const dy = (defender.y + defender.height / 2) - startY;
+    const len = Math.sqrt(dx * dx + dy * dy) || 1;
+    const speed = 8;
+    const vx = (dx / len) * speed;
+    const vy = (dy / len) * speed;
+
+    const damage = (attacker.attackDamage * 1.5) * attacker.damageMultiplier;
+
+    projectiles.push({
+        x: startX,
+        y: startY,
+        vx: vx,
+        vy: vy,
+        radius: 6,
+        damage: damage,
+        owner: attacker
+    });
+}
+
+// Draw platforms
+function drawPlatform(platform) {
+    ctx.fillStyle = '#D2691E';
+    ctx.fillRect(platform.x, platform.y, platform.width, platform.height);
+    
+    ctx.strokeStyle = '#8B4513';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(platform.x, platform.y, platform.width, platform.height);
+    
+    // Wood texture
+    ctx.strokeStyle = 'rgba(139, 69, 19, 0.3)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < platform.width; i += 10) {
+        ctx.beginPath();
+        ctx.moveTo(platform.x + i, platform.y);
+        ctx.lineTo(platform.x + i, platform.y + platform.height);
+        ctx.stroke();
+    }
+}
+
+// Draw clouds
+function drawClouds() {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    
+    // Cloud 1
+    ctx.beginPath();
+    ctx.arc(100, 60, 30, 0, Math.PI * 2);
+    ctx.arc(140, 60, 25, 0, Math.PI * 2);
+    ctx.arc(170, 60, 25, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Cloud 2
+    ctx.beginPath();
+    ctx.arc(750, 100, 35, 0, Math.PI * 2);
+    ctx.arc(800, 100, 30, 0, Math.PI * 2);
+    ctx.arc(850, 100, 30, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+// Spawn random HP boost power-ups
+function spawnPowerUps() {
+    if (powerUps.length === 0) {
+        if (Math.random() < 0.004) { // 0.4% chance when none present
+            // Bias towards bullet (blue) power-up: 60% bullet, 25% hp, 15% damage
+            const r = Math.random();
+            let type = 'bullet';
+            if (r < 0.6) type = 'bullet';
+            else if (r < 0.85) type = 'hp';
+            else type = 'damage';
+
+            powerUps.push({
+                x: Math.random() * (canvas.width - 40) + 20,
+                y: Math.random() * (canvas.height * 0.5) + 50,
+                type: type,
+                lifespan: 600 // 10 seconds at 60fps
+            });
+        }
+    }
+}
+
+// Draw and update power-ups
+function drawPowerUps() {
+    for (let i = powerUps.length - 1; i >= 0; i--) {
+        const power = powerUps[i];
+        power.lifespan--;
+        
+        let color = '#FFFFFF';
+        let symbol = '?';
+        
+        if (power.type === 'hp') {
+            color = '#00FF00';
+            ctx.fillStyle = color;
+            ctx.fillRect(power.x - 12, power.y - 4, 24, 8);
+            ctx.fillRect(power.x - 4, power.y - 12, 8, 24);
+        } else if (power.type === 'bullet') {
+            color = '#00FFFF';
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(power.x, power.y, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 10px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('B', power.x, power.y);
+        } else if (power.type === 'damage') {
+            color = '#FF00FF';
+            ctx.fillStyle = color;
+            ctx.fillRect(power.x - 10, power.y - 10, 20, 20);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = 'bold 12px Arial';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('×2', power.x, power.y);
+        }
+        
+        // Border
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(power.x - 12, power.y - 12, 24, 24);
+        
+        // Pulsing glow
+        const pulse = Math.sin(power.lifespan * 0.1) * 0.3 + 0.7;
+        ctx.fillStyle = `rgba(${color === '#00FF00' ? '0, 255, 0' : color === '#00FFFF' ? '0, 255, 255' : '255, 0, 255'}, ${pulse * 0.4})`;
+        ctx.beginPath();
+        ctx.arc(power.x, power.y, 16, 0, Math.PI * 2);
+        ctx.fill();
+        
+        // Check collision with players
+        [player1, player2].forEach(player => {
+            const dx = player.x + player.width / 2 - power.x;
+            const dy = player.y + player.height / 2 - power.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+            
+            if (distance < 30) {
+                if (power.type === 'hp') {
+                    player.hp = Math.min(player.maxHp, player.hp + 25);
+                } else if (power.type === 'bullet') {
+                    player.hasBullet = true;
+                } else if (power.type === 'damage') {
+                    player.has2xDamage = true;
+                    player.damageMultiplier = 2;
+                    player.powerUpDuration = 300; // 5 seconds
+                }
+                powerUps.splice(i, 1);
+            }
+        });
+        
+        // Remove if expired
+        if (power.lifespan <= 0) {
+            powerUps.splice(i, 1);
+        }
+    }
+}
+
+// Projectiles update and draw
+function drawProjectiles() {
+    for (let i = projectiles.length - 1; i >= 0; i--) {
+        const p = projectiles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+
+        // Draw projectile
+        ctx.fillStyle = '#00FFFF';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Check collision with players (not the owner)
+        [player1, player2].forEach(player => {
+            if (player === p.owner) return;
+            const dx = player.x + player.width / 2 - p.x;
+            const dy = player.y + player.height / 2 - p.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+            if (dist < p.radius + Math.max(player.width, player.height) / 3) {
+                player.hp -= p.damage;
+                player.hp = Math.max(0, player.hp);
+                projectiles.splice(i, 1);
+            }
+        });
+
+        // Remove if offscreen
+        if (p.x < -50 || p.x > canvas.width + 50 || p.y < -50 || p.y > canvas.height + 50) {
+            projectiles.splice(i, 1);
+        }
+    }
+}
+
+// Update UI
+function updateUI() {
+    const elapsedSeconds = Math.floor((Date.now() - gameStartTime) / 1000);
+    const remainingTime = Math.max(0, gameTime - elapsedSeconds);
+    
+    document.getElementById('timer').textContent = remainingTime;
+    document.getElementById('p1-hp').textContent = Math.max(0, Math.floor(player1.hp)) + '/' + player1.maxHp;
+    document.getElementById('p2-hp').textContent = Math.max(0, Math.floor(player2.hp)) + '/' + player2.maxHp;
+    document.getElementById('p1-hp-bar').style.width = Math.max(0, (player1.hp / player1.maxHp) * 100) + '%';
+    document.getElementById('p2-hp-bar').style.width = Math.max(0, (player2.hp / player2.maxHp) * 100) + '%';
+    
+    // Update fruit names
+    if (player1.fruit) {
+        document.getElementById('p1-fruit').textContent = player1.fruit.charAt(0).toUpperCase() + player1.fruit.slice(1);
+    }
+    if (player2.fruit) {
+        document.getElementById('p2-fruit').textContent = player2.fruit.charAt(0).toUpperCase() + player2.fruit.slice(1);
+    }
+    
+    // Check if a player is dead (HP <= 0)
+    if (player1.hp <= 0 || player2.hp <= 0) {
+        endGame();
+        return;
+    }
+    
+    // Check if time is up
+    if (remainingTime <= 0) {
+        endGame();
+    }
+}
+
+// End game
+function endGame() {
+    gameState = GAME_STATE.GAME_OVER;
+    document.getElementById('gameOverScreen').style.display = 'flex';
+    
+    let resultText = '';
+    let statsText = '';
+    
+    if (player1.hp > player2.hp) {
+        resultText = '🏆 PLAYER 1 WINS! 🏆';
+    } else if (player2.hp > player1.hp) {
+        resultText = '🏆 PLAYER 2 WINS! 🏆';
+    } else {
+        resultText = "⚔️ IT'S A TIE! ⚔️";
+    }
+    
+    statsText = `
+        <p><strong>Player 1:</strong> ${FRUITS[player1.fruit].emoji} ${player1.fruit.toUpperCase()} - HP: ${Math.floor(player1.hp)}/${player1.maxHp}</p>
+        <p><strong>Player 2:</strong> ${FRUITS[player2.fruit].emoji} ${player2.fruit.toUpperCase()} - HP: ${Math.floor(player2.hp)}/${player2.maxHp}</p>
+    `;
+    
+    document.getElementById('resultText').textContent = resultText;
+    document.getElementById('finalStats').innerHTML = statsText;
+}
+
+// Game loop
+function gameLoop() {
+    // Clear canvas
+    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    gradient.addColorStop(0, '#87CEEB');
+    gradient.addColorStop(1, '#E0F6FF');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    if (gameState === GAME_STATE.PLAYING) {
+        // Update players
+        updatePlayer(player1, keys['a'], keys['d'], keys['w'], keys['s']);
+        updatePlayer(player2, keys['arrowleft'], keys['arrowright'], keys['arrowup'], keys['arrowdown']);
+        
+        updateUI();
+        
+        // Draw everything
+        drawClouds();
+        platforms.forEach(drawPlatform);
+        drawPowerUps();
+        spawnPowerUps();
+        drawProjectiles();
+        drawPlayer(player1);
+        drawPlayer(player2);
+        
+        // Draw instructions
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        ctx.font = '14px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('Press E (P1) or / (P2) to attack', canvas.width / 2, 30);
+    }
+    
+    if (gameState === GAME_STATE.PLAYING) {
+        requestAnimationFrame(gameLoop);
+    }
+}
+
+// Initialize
+document.getElementById('locationScreen').style.display = 'flex';
